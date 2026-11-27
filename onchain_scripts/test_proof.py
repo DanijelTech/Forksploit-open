@@ -52,6 +52,19 @@ class TestBuildProof(unittest.TestCase):
         d = p.to_dict()
         self.assertEqual(set(d), {"replayed", "gas_used", "independent", "net_profit_wei", "chain_verified", "blockers"})
 
+    def test_confirmed_token_only_gain_is_chain_verified_and_unblocked(self):
+        # A token-draining plan reports a zero NATIVE delta; the measured
+        # token gain must still clear the top tier and produce no blocker.
+        p = build_proof(_finding(), PLAN_CONFIRMED, 0, 10**15, -10**15, token_gain=True)
+        self.assertTrue(p.replayed)
+        self.assertTrue(p.chain_verified)
+        self.assertEqual(p.blockers, [])
+
+    def test_confirmed_without_native_or_token_gain_is_blocked(self):
+        p = build_proof(_finding(), PLAN_CONFIRMED, 0, 10**15, -10**15)
+        self.assertFalse(p.chain_verified)
+        self.assertTrue(any("neither" in b for b in p.blockers))
+
     def test_not_confirmed_reports_replay_blocker(self):
         p = build_proof(_finding(), PLAN_NOT_CONFIRMED, 0, 0, 0)
         self.assertFalse(p.replayed)

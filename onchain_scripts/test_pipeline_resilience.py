@@ -15,12 +15,15 @@ plan and returns a real result for the rest, so the real loop logic runs.
 Run: python -m unittest onchain_scripts/test_pipeline_resilience.py -v
 """
 import os
+import subprocess
 import sys
+import time
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import strategy_layer  # noqa: E402
+from auto_pipeline import _wait_for_fuzzer  # noqa: E402
 
 
 class _Tee:
@@ -209,6 +212,30 @@ class W5DependencyOrderingTest(unittest.TestCase):
         sels = [s["fn_selector"] for s in plan["steps"]]
         self.assertLess(sels.index("0x095ea7b3"), sels.index("0x23b872dd"),
                         "compose_plan must put the approve before the transferFrom it authorizes")
+
+
+class FuzzerBudgetTest(unittest.TestCase):
+    def test_silent_process_is_stopped_at_the_wall_clock_budget(self):
+        # Real subprocess, no mocks: it writes NOTHING, which is exactly the
+        # case a blocking readline() could never time out. The budget must
+        # still stop it.
+        proc = subprocess.Popen(
+            [sys.executable, "-c", "import time; time.sleep(60)"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+        )
+        try:
+            started = time.time()
+            elapsed = _wait_for_fuzzer(proc, 1, _Tee())
+            wall = time.time() - started
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait()
+        self.assertLess(wall, 5, "the 1s budget was not enforced on a silent child")
+        self.assertGreaterEqual(elapsed, 1)
+        self.assertIsNotNone(proc.poll(), "the child must have been terminated")
 
 
 if __name__ == "__main__":

@@ -36,11 +36,13 @@ Usage:
 import argparse
 import json
 import os
+import queue
 import re
 import shutil
 import tempfile
 import subprocess
 import sys
+import threading
 import time
 from decimal import Decimal
 from datetime import datetime, timezone
@@ -1276,14 +1278,29 @@ def run_fuzzer(
     proc = subprocess.Popen(
         cmd, cwd=str(REPO_ROOT), env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1
     )
+    return _wait_for_fuzzer(proc, fuzz_seconds, tee)
+
+
+def _wait_for_fuzzer(proc, fuzz_seconds: int, tee: Tee) -> float:
+    """Drain `proc`'s stdout while enforcing the wall-clock budget.
+
+    A blocking stdout.readline() would never observe the budget while the
+    fuzzer is silent (e.g. stuck in a long Z3 solve), so the budget could be
+    exceeded indefinitely. A reader thread turns silence into a queue
+    timeout, which this loop checks every 200 ms."""
     start = time.time()
+    lines: "queue.Queue[str | None]" = queue.Queue()
+
+    def _pump_stdout() -> None:
+        try:
+            for raw in proc.stdout:
+                lines.put(raw)
+        finally:
+            lines.put(None)
+
+    threading.Thread(target=_pump_stdout, daemon=True).start()
     try:
         while True:
-            line = proc.stdout.readline()
-            if line:
-                tee.log(f"[fuzzer] {line.rstrip()}")
-            if proc.poll() is not None:
-                break
             if time.time() - start > fuzz_seconds:
                 tee.log(f"Fuzz time budget ({fuzz_seconds}s) reached, stopping fuzzer.")
                 proc.terminate()
@@ -1292,6 +1309,14 @@ def run_fuzzer(
                 except subprocess.TimeoutExpired:
                     proc.kill()
                 break
+            try:
+                line = lines.get(timeout=0.2)
+            except queue.Empty:
+                continue
+            if line is None:
+                break
+            if line:
+                tee.log(f"[fuzzer] {line.rstrip()}")
     except KeyboardInterrupt:
         proc.terminate()
         raise
@@ -1363,12 +1388,14 @@ PLAN_OVERSIZED_GAS = "oversized_gas"
 # is structurally impossible to award it without a real, measured asset
 # movement. A simulation ("sim-confirmed"), a fork replay, or a clean-but-
 # zero execution (PLAN_EXECUTED_NO_PROFIT) can never reach this tier.
-def is_chain_verified(status: str, recovery_delta_wei: int) -> bool:
-    """True only when `status` is PLAN_CONFIRMED (the recovery wallet's own
-    on-chain balance was observed to increase by this plan's own measured
-    delta) AND that delta is strictly positive. Both are required; either
-    one alone is not enough."""
-    return status == PLAN_CONFIRMED and recovery_delta_wei > 0
+def is_chain_verified(status: str, recovery_delta_wei: int, token_gain: bool = False) -> bool:
+    """True only when `status` is PLAN_CONFIRMED and the recovery wallet was
+    observed to gain real assets. The native delta must be strictly positive,
+    OR `token_gain` must be True for a plan whose gain was an ERC-20 token
+    (whose raw units cannot be valued in wei here, but whose balance increase
+    execute_plan measured on-chain). Either signal alone is enough; a
+    non-CONFIRMED status never earns the tier."""
+    return status == PLAN_CONFIRMED and (recovery_delta_wei > 0 or token_gain)
 
 
 @dataclass
@@ -1404,7 +1431,7 @@ class Proof:
 
 def build_proof(
     finding: dict, status: str, recovery_delta_wei: int, gas_spent_wei: int, net_profit: int,
-    gas_units: int = 0,
+    gas_units: int = 0, token_gain: bool = False,
 ) -> Proof:
     """Builds the structured proof for one plan from the signals the
     pipeline already has: the finding's own metadata (state-replay and
@@ -1455,7 +1482,7 @@ def build_proof(
     independent = not blockers
 
     replayed = status == PLAN_CONFIRMED
-    chain_verified = is_chain_verified(status, recovery_delta_wei)
+    chain_verified = is_chain_verified(status, recovery_delta_wei, token_gain=token_gain)
     if not replayed:
         blockers.append(
             {
@@ -1468,9 +1495,10 @@ def build_proof(
             }.get(status, f"state replay did not confirm (status={status})")
         )
     elif not chain_verified:
-        # Confirmed and replayable, but the measured delta did not clear
-        # zero -- impossible for a real CONFIRMED status, kept honest anyway.
-        blockers.append("confirmed but the measured recovery delta was not strictly positive")
+        # Confirmed and replayable, but neither a native delta nor a token
+        # gain was measured -- impossible for a real CONFIRMED status, kept
+        # honest anyway.
+        blockers.append("confirmed but neither the native recovery delta nor a token gain was strictly positive")
 
     return Proof(
         replayed=replayed,
@@ -2025,11 +2053,34 @@ def estimate_plan_gas_on_fork(
         if not per_step:
             return None
         block_gas_limit = fork_w3.eth.get_block("latest")["gasLimit"]
-        # The governing number is the single largest step (each step is its
-        # own tx, so it is the one that must fit under the block limit).
+        # Mirror execute_plan's real execution shape. A multi-step FLAT plan
+        # is sent as ONE executeBatch transaction, so the governing number is
+        # that batch's estimate -- measuring each step separately would let a
+        # batch whose SUM exceeds the block limit pass this gate. Everything
+        # else is one transaction per step, so the largest single step governs.
+        if plan.get("kind") == "flat" and len(steps) > 1:
+            batch = attack_wallet_execute_batch_calldata(
+                [s["contract"] for s in steps],
+                [bytes.fromhex(s["calldata"]) for s in steps],
+                [parse_pretty_wei(s.get("value")) for s in steps],
+            )
+            batch_estimate = fork_w3.eth.estimate_gas(
+                {
+                    "from": acct.address,
+                    "to": Web3.to_checksum_address(attack_wallet),
+                    "data": batch,
+                    "value": 0,
+                }
+            )
+            fit = gas_fit(batch_estimate, block_gas_limit)
+            fit["gas_estimate_total"] = batch_estimate
+            fit["step_gas_estimates"] = per_step
+            fit["execution_shape"] = "executeBatch"
+            return fit
         fit = gas_fit(max(per_step), block_gas_limit)
         fit["gas_estimate_total"] = sum(per_step)
         fit["step_gas_estimates"] = per_step
+        fit["execution_shape"] = "sequential"
         return fit
     except Exception:
         # No fork, or a step's estimate reverted: report nothing rather than
@@ -2142,6 +2193,22 @@ def execute_plan(
     gas_ledger = GasLedger()
     recovery_checksum = Web3.to_checksum_address(recovery_wallet)
     recovery_balance_before = w3.eth.get_balance(recovery_checksum)
+
+    # Snapshot every touched token's recovery-wallet balance BEFORE the plan,
+    # so a gain sent directly to the recovery wallet (not through
+    # AttackWallet's sweep) is still counted. Reading "before" after the plan
+    # silently discarded direct token gains.
+    stolen_assets = sorted({step["stolen_asset"] for step in plan["steps"] if step.get("stolen_asset")})
+    token_recovery_before: dict = {}
+    for token in stolen_assets:
+        checksum = Web3.to_checksum_address(token)
+        try:
+            token_recovery_before[checksum] = erc20_balance_of(w3, checksum, recovery_checksum)
+        except Exception as e:
+            tee.log(f"Could not read recovery balance of token {checksum} before the plan: {e}")
+            token_recovery_before[checksum] = None
+    plan["token_gain_detected"] = False
+    plan.pop("token_gains", None)
 
     def _result(status: str, delta: int) -> tuple:
         # Every return funnels through here so the ledger's real total is
@@ -2498,6 +2565,19 @@ def execute_plan(
                         w3, acct, nonce_box, attack_wallet, attack_wallet_disarm_callback_calldata(), tee,
                         "disarmCallback", submit_w3=submit_w3, gas_budget=gas_budget,
                         gas_ledger=gas_ledger)
+        except ContractLogicError as e:
+            # send_call() builds its own precise tx via eth_estimateGas, so a
+            # later step (or the atomic batch) that reverts only against real
+            # state raises here, NOT through the explicit first-step estimate
+            # above. Without this handler it escaped to main()'s generic
+            # per-plan catch and was mislabelled INCONCLUSIVE -- the same
+            # false-negative the X2 fix closed for the first step only.
+            tee.log(
+                f"NOT CONFIRMED: a step of plan '{plan.get('contract_name', '?')}' reverted against real "
+                f"chain state (the fuzzer's simulated trace did not reproduce): {e}",
+                alert=True,
+            )
+            return _result(PLAN_NOT_CONFIRMED, 0)
         except (GasBudgetExceeded, GasExceedsBlockLimitError) as e:
             tee.log(f"NOT CONFIRMED: {e}", alert=True)
             return _result(PLAN_NOT_CONFIRMED, 0)
@@ -2519,7 +2599,6 @@ def execute_plan(
     # deterministic-proof discipline as the ETH delta below, just for a
     # second asset class.
     token_deltas: dict = {}
-    stolen_assets = sorted({step["stolen_asset"] for step in plan["steps"] if step.get("stolen_asset")})
     # Whether the plan contains ANY step whose function selector is a known
     # ERC-20 money-mover (transfer/transferFrom/mint/burn/skim/approve). If it
     # does not, no token balance is ever checked below -- and the report must
@@ -2532,7 +2611,7 @@ def execute_plan(
     token_check_skipped = len(stolen_assets) == 0
     for token in stolen_assets:
         token_checksum = Web3.to_checksum_address(token)
-        token_recovery_before = erc20_balance_of(w3, token_checksum, recovery_checksum)
+        before = token_recovery_before.get(token_checksum)
         wallet_token_bal = erc20_balance_of(w3, token_checksum, attack_wallet)
         tee.log(f"AttackWallet balance of token {token_checksum} after plan: {wallet_token_bal} (raw units).")
         if wallet_token_bal > 0:
@@ -2542,8 +2621,13 @@ def execute_plan(
                 f"sweepToken {token_checksum} to locked safe wallet {recovery_wallet}",
                 gas_ledger=gas_ledger,
             )
+        if before is None:
+            # The pre-plan read failed, so a before/after delta here would be
+            # a guess. Leave the token out of the proof rather than inventing
+            # a gain (or a zero).
+            continue
         token_recovery_after = erc20_balance_of(w3, token_checksum, recovery_checksum)
-        token_deltas[token_checksum] = token_recovery_after - token_recovery_before
+        token_deltas[token_checksum] = token_recovery_after - before
 
     # The deterministic proof itself: every step above can succeed
     # without reverting (that only means the fuzzer's trace replayed
@@ -2556,6 +2640,8 @@ def execute_plan(
     recovery_balance_after = w3.eth.get_balance(recovery_checksum)
     delta = recovery_balance_after - recovery_balance_before
     gained_tokens = {token: d for token, d in token_deltas.items() if d > 0}
+    plan["token_gains"] = gained_tokens
+    plan["token_gain_detected"] = bool(gained_tokens)
     if delta > 0 or gained_tokens:
         token_note = "".join(f", +{d} of {token} (raw units)" for token, d in gained_tokens.items())
         net = net_profit_wei(delta, gas_ledger.spent_wei)
@@ -2934,8 +3020,11 @@ def main() -> int:
                 "gas_estimate": plan.get("gas_estimate"),
                 "fits_block_gas_limit": plan.get("fits_block_gas_limit"),
                 "gas_headroom_pct": plan.get("gas_headroom_pct"),
+                "token_gain_detected": bool(plan.get("token_gain_detected", False)),
+                "token_gains": plan.get("token_gains") or {},
                 "proof": build_proof(
-                    finding, status, recovery_delta_wei, gas_spent_wei, net_wei, gas_units
+                    finding, status, recovery_delta_wei, gas_spent_wei, net_wei, gas_units,
+                    token_gain=bool(plan.get("token_gain_detected", False)),
                 ).to_dict(),
             })
 
@@ -2959,7 +3048,10 @@ def main() -> int:
             # same structured proof so a chained finding is explained
             # exactly like an independent one.
             chained_finding = {
-                "plan": {},
+                "plan": {
+                    "token_gain_detected": cr.get("token_gain_detected", False),
+                    "token_gains": cr.get("token_gains") or {},
+                },
                 "owner_impersonation": cr.get("owner_impersonation", False),
                 "atomic_replayable": cr.get("atomic_replayable", True),
                 "distinct_callers": cr.get("distinct_callers", 1),
@@ -2974,9 +3066,12 @@ def main() -> int:
                 "gas_estimate": cr.get("gas_estimate"),
                 "fits_block_gas_limit": cr.get("fits_block_gas_limit"),
                 "gas_headroom_pct": cr.get("gas_headroom_pct"),
+                "token_gain_detected": bool(cr.get("token_gain_detected", False)),
+                "token_gains": cr.get("token_gains") or {},
                 "proof": build_proof(
                     chained_finding, cr["status"], cr["recovery_delta_wei"],
                     cr.get("gas_spent_wei", 0), cr.get("net_profit_wei", 0), cr.get("gas_units", 0),
+                    token_gain=bool(cr.get("token_gain_detected", False)),
                 ).to_dict(),
             })
 
@@ -3000,6 +3095,12 @@ def main() -> int:
             delta_note = ""
             if r["status"] == PLAN_CONFIRMED:
                 delta_note = f" -- recovery wallet gained {w3.from_wei(r['recovery_delta_wei'], 'ether')} {native_symbol_for_w3(w3)}"
+                token_gains = r.get("token_gains") or {}
+                if token_gains:
+                    delta_note += "".join(
+                        f", +{amount} of {token} (raw units)"
+                        for token, amount in token_gains.items()
+                    )
                 gas_spent = r.get("gas_spent_wei", 0)
                 if gas_spent:
                     net = r.get("net_profit_wei", r["recovery_delta_wei"] - gas_spent)
@@ -3012,7 +3113,14 @@ def main() -> int:
             # measured recovery delta is strictly positive. A clean-but-zero
             # execution (PLAN_EXECUTED_NO_PROFIT) is a different status and
             # can never appear here.
-            tier = " [chain-verified]" if is_chain_verified(r["status"], r["recovery_delta_wei"]) else ""
+            tier = (
+                " [chain-verified]"
+                if is_chain_verified(
+                    r["status"], r["recovery_delta_wei"],
+                    token_gain=bool(r.get("token_gain_detected", False)),
+                )
+                else ""
+            )
             # Task spec §6.8 ("No hiding of errors"): when the plan did NOT
             # clear every gate, name the blockers inline instead of leaving
             # the reader to infer them from the status word alone.

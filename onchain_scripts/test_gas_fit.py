@@ -113,14 +113,27 @@ def _plan(steps):
 
 
 class EstimatePlanGasOnForkTest(unittest.TestCase):
-    def test_governing_number_is_the_largest_step(self):
-        # Three steps, each its own tx: the plan fits if the LARGEST fits,
-        # not the sum. 7M, 1M, 1M -> max 7M fits; sum 9M would not.
-        fork = _FakeForkW3([7_000_000, 1_000_000, 1_000_000])
+    def test_multi_step_flat_plan_uses_the_atomic_batch(self):
+        # A multi-step FLAT plan is executed as ONE executeBatch tx, so the
+        # batch's estimate (7.2M) governs, not the largest single step (1M).
+        fork = _FakeForkW3([1_000_000, 1_000_000, 1_000_000, 7_200_000])
         fit = estimate_plan_gas_on_fork(fork, SIGNER, ATTACK_WALLET, _plan(3), "etc")
+        self.assertEqual(fit["execution_shape"], "executeBatch")
+        self.assertEqual(fit["gas_estimate"], 7_200_000)
+        self.assertEqual(fit["gas_estimate_total"], 7_200_000)
+        self.assertEqual(fit["step_gas_estimates"], [1_000_000, 1_000_000, 1_000_000])
+        self.assertTrue(fit["fits_block_gas_limit"])
+
+    def test_sequential_plan_uses_the_largest_step(self):
+        # A reentrancy plan keeps one tx per step, so the largest step (7M)
+        # governs; the 9M sum would be the wrong number to judge.
+        plan = _plan(3)
+        plan["kind"] = "reentrancy"
+        fork = _FakeForkW3([7_000_000, 1_000_000, 1_000_000])
+        fit = estimate_plan_gas_on_fork(fork, SIGNER, ATTACK_WALLET, plan, "etc")
+        self.assertEqual(fit["execution_shape"], "sequential")
         self.assertEqual(fit["gas_estimate"], 7_000_000)
         self.assertEqual(fit["gas_estimate_total"], 9_000_000)
-        self.assertEqual(fit["step_gas_estimates"], [7_000_000, 1_000_000, 1_000_000])
         self.assertTrue(fit["fits_block_gas_limit"])
 
     def test_oversized_step_is_flagged(self):

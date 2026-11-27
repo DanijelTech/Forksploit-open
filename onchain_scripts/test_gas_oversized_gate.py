@@ -188,6 +188,28 @@ class C9f53_2EndToEndTest(unittest.TestCase):
         self.assertEqual(plan["gas_estimate"], C9F53_2_ESTIMATE)
         self.assertFalse(plan["fits_block_gas_limit"])
 
+    def test_multi_step_flat_plan_measures_the_atomic_batch(self):
+        # execute_plan sends a multi-step FLAT plan as ONE executeBatch tx.
+        # Each step fits (3M < 8M) but the batch (9.5M) does NOT. The gate
+        # must judge the batch, or it would pass a plan that cannot land.
+        fork = _FakeForkW3([3_000_000, 3_000_000, 3_000_000, 9_500_000])
+        plan = _plan(steps=3)
+        fit = estimate_plan_gas_on_fork(fork, SIGNER, ATTACK_WALLET, plan, "etc")
+        self.assertEqual(fit["execution_shape"], "executeBatch")
+        self.assertEqual(fit["gas_estimate"], 9_500_000)
+        self.assertFalse(fit["fits_block_gas_limit"])
+
+    def test_sequential_plan_still_uses_the_largest_single_step(self):
+        # A reentrancy plan keeps one tx per step, so the largest step (not
+        # the sum) is the governing number.
+        fork = _FakeForkW3([6_500_000, 7_000_000])
+        plan = _plan(steps=2)
+        plan["kind"] = "reentrancy"
+        fit = estimate_plan_gas_on_fork(fork, SIGNER, ATTACK_WALLET, plan, "etc")
+        self.assertEqual(fit["execution_shape"], "sequential")
+        self.assertEqual(fit["gas_estimate"], 7_000_000)
+        self.assertTrue(fit["fits_block_gas_limit"])
+
     def test_composed_plan_that_fits_is_not_flagged_by_gas(self):
         # A composed plan whose measured footprint DOES fit must not be
         # flagged by the gas guard (it may still be skipped by the fork

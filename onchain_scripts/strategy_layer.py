@@ -589,5 +589,10 @@ def run_chain_attempts(
             "fits_block_gas_limit": merged_plan.get("fits_block_gas_limit"),
             "gas_headroom_pct": merged_plan.get("gas_headroom_pct"),
             "block_gas_limit": merged_plan.get("block_gas_limit"),
+            # execute_plan() stamps these on the plan it was given, so a
+            # token-only composed gain reaches the same chain-verified proof
+            # path as an independent one.
+            "token_gain_detected": bool(merged_plan.get("token_gain_detected", False)),
+            "token_gains": merged_plan.get("token_gains") or {},
         })
     return results
