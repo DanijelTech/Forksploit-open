@@ -30,9 +30,27 @@ pub struct Sha3TaintAnalysisCtx {
 impl Sha3TaintAnalysisCtx {
     pub fn read_input(&self, start: usize, length: usize) -> Vec<bool> {
         let mut res = vec![false; length];
-        res[..length].copy_from_slice(&self.input_data[start..(length + start)]);
+        // CALLDATALOAD past the end of calldata reads zero bytes on-chain;
+        // "no taint" is the correct shadow value, not a panic.
+        if let Some(end) = start.checked_add(length) {
+            if end <= self.input_data.len() {
+                res.copy_from_slice(&self.input_data[start..end]);
+            }
+        }
         res
     }
+}
+
+/// Upper bound on the taint shadow memory. revm has its own memory limit;
+/// this middleware must never allocate an unbounded `Vec` from an
+/// offset/length that came out of the fuzzed contract's stack.
+const MAX_TRACKED_MEMORY: usize = 64 * 1024 * 1024;
+
+/// `offset + len`, but only when it fits the tracked-memory cap. `None` means
+/// "outside the shadow memory", which callers treat as untainted -- never as
+/// a reason to panic.
+fn checked_mem_end(offset: usize, len: usize) -> Option<usize> {
+    offset.checked_add(len).filter(|end| *end <= MAX_TRACKED_MEMORY)
 }
 
 #[derive(Clone, Debug)]
@@ -70,17 +88,30 @@ impl Sha3TaintAnalysis {
 
     pub fn write_input(&self, start: usize, length: usize) -> Vec<bool> {
         let mut res = vec![false; length];
-        res[..length].copy_from_slice(&self.dirty_memory[start..(length + start)]);
+        // The offset/length come from the EVM stack, i.e. from the contract
+        // being fuzzed. Reading past the tracked shadow memory means "no
+        // taint recorded there", not a panic.
+        if let Some(end) = start.checked_add(length) {
+            if end <= self.dirty_memory.len() {
+                res.copy_from_slice(&self.dirty_memory[start..end]);
+            }
+        }
         res
     }
 
     pub fn push_ctx(&mut self, interp: &mut Interpreter) {
         let (arg_offset, arg_len) = match unsafe { *interp.instruction_pointer } {
-            0xf1 | 0xf2 => (interp.stack.peek(3).unwrap(), interp.stack.peek(4).unwrap()),
-            0xf4 | 0xfa => (interp.stack.peek(2).unwrap(), interp.stack.peek(3).unwrap()),
-            _ => {
-                panic!("not supported opcode");
-            }
+            0xf1 | 0xf2 => match (interp.stack.peek(3), interp.stack.peek(4)) {
+                (Ok(a), Ok(b)) => (a, b),
+                _ => return,
+            },
+            0xf4 | 0xfa => match (interp.stack.peek(2), interp.stack.peek(3)) {
+                (Ok(a), Ok(b)) => (a, b),
+                _ => return,
+            },
+            // Only CALL-family opcodes reach push_ctx; anything else is a
+            // caller bug, not a reason to abort the whole fuzzing run.
+            _ => return,
         };
 
         let arg_offset = as_u64(arg_offset) as usize;
@@ -97,8 +128,9 @@ impl Sha3TaintAnalysis {
     }
 
     pub fn pop_ctx(&mut self) {
-        // debug!("pop_ctx");
-        let ctx = self.ctxs.pop().expect("ctxs is empty");
+        // on_return can fire without a matching push_ctx when the call was
+        // skipped by the depth guard; never panic on that mismatch.
+        let Some(ctx) = self.ctxs.pop() else { return };
         self.dirty_memory = ctx.dirty_memory;
         self.dirty_storage = ctx.dirty_storage;
         self.dirty_stack = ctx.dirty_stack;
@@ -160,12 +192,22 @@ where
                 stack_pop_n!(3);
                 let mem_offset = as_u64(interp.stack.peek(0).expect("stack is empty")) as usize;
                 let len = as_u64(interp.stack.peek(2).expect("stack is empty")) as usize;
-                ensure_size!(self.dirty_memory, mem_offset + len);
-                self.dirty_memory[mem_offset..mem_offset + len].copy_from_slice(vec![false; len as usize].as_slice());
+                // A huge/overflowing offset+len must not allocate or panic.
+                // Outside the tracked window, shadow memory is untainted.
+                if let Some(end) = checked_mem_end(mem_offset, len) {
+                    ensure_size!(self.dirty_memory, end);
+                    self.dirty_memory[mem_offset..end].fill(false);
+                }
             }};
         }
 
-        assert_eq!(interp.stack.len(), self.dirty_stack.len());
+        // Adversarial bytecode can desynchronise the shadow stack (e.g. an
+        // invalid opcode that revm rejects). Resync instead of aborting the
+        // whole campaign with an assert.
+        if interp.stack.len() != self.dirty_stack.len() {
+            self.dirty_stack.clear();
+            self.dirty_stack.resize(interp.stack.len(), false);
+        }
 
         match *interp.instruction_pointer {
             0x00 => {}
@@ -252,8 +294,13 @@ where
             0x51 => {
                 self.dirty_stack.pop();
                 let mem_offset = as_u64(interp.stack.peek(0).expect("stack is empty")) as usize;
-                ensure_size!(self.dirty_memory, mem_offset + 32);
-                let is_dirty = self.dirty_memory[mem_offset..mem_offset + 32].iter().any(|x| *x);
+                let is_dirty = match checked_mem_end(mem_offset, 32) {
+                    Some(end) => {
+                        ensure_size!(self.dirty_memory, end);
+                        self.dirty_memory[mem_offset..end].iter().any(|x| *x)
+                    }
+                    None => false,
+                };
                 self.dirty_stack.push(is_dirty);
             }
             // MSTORE
@@ -261,16 +308,20 @@ where
                 stack_pop_n!(1);
                 let mem_offset = as_u64(interp.stack.peek(0).expect("stack is empty")) as usize;
                 let is_dirty = self.dirty_stack.pop().expect("stack is empty");
-                ensure_size!(self.dirty_memory, mem_offset + 32);
-                self.dirty_memory[mem_offset..mem_offset + 32].copy_from_slice(vec![is_dirty; 32].as_slice());
+                if let Some(end) = checked_mem_end(mem_offset, 32) {
+                    ensure_size!(self.dirty_memory, end);
+                    self.dirty_memory[mem_offset..end].fill(is_dirty);
+                }
             }
             // MSTORE8
             0x53 => {
                 stack_pop_n!(1);
                 let mem_offset = as_u64(interp.stack.peek(0).expect("stack is empty")) as usize;
                 let is_dirty = self.dirty_stack.pop().expect("stack is empty");
-                ensure_size!(self.dirty_memory, mem_offset + 1);
-                self.dirty_memory[mem_offset] = is_dirty;
+                if let Some(end) = checked_mem_end(mem_offset, 1) {
+                    ensure_size!(self.dirty_memory, end);
+                    self.dirty_memory[mem_offset] = is_dirty;
+                }
             }
             // SLOAD
             0x54 => {
@@ -371,7 +422,10 @@ where
             0xff => {
                 // stack_pop_n!(1);
             }
-            _ => panic!("unknown opcode: {:x}", *interp.instruction_pointer),
+            // Invalid/unassigned opcode: revm halts on it anyway. Skipping the
+            // taint update is safe; panicking here would abort the whole run
+            // on adversarial bytecode.
+            _ => {}
         }
     }}
 
@@ -621,5 +675,33 @@ mod tests {
         );
         debug!("{:?}", taints);
         assert_eq!(taints.len(), 2);
+    }
+
+    #[test]
+    fn checked_mem_end_rejects_overflow_and_huge_ranges() {
+        assert_eq!(checked_mem_end(10, 5), Some(15));
+        assert_eq!(checked_mem_end(usize::MAX, 1), None);
+        assert_eq!(checked_mem_end(MAX_TRACKED_MEMORY, 1), None);
+    }
+
+    #[test]
+    fn read_and_write_input_never_panic_out_of_range() {
+        let ctx = Sha3TaintAnalysisCtx {
+            dirty_memory: vec![],
+            dirty_storage: std::collections::HashMap::new(),
+            dirty_stack: vec![],
+            input_data: vec![true, false],
+        };
+        // In range: the real taint is preserved.
+        assert_eq!(ctx.read_input(1, 1), vec![false]);
+        // Out of range / overflowing: zero bytes, never a panic.
+        assert_eq!(ctx.read_input(1, 32), vec![false; 32]);
+        assert_eq!(ctx.read_input(usize::MAX, 32), vec![false; 32]);
+
+        let mut analysis = Sha3TaintAnalysis::new();
+        analysis.dirty_memory = vec![true, false];
+        assert_eq!(analysis.write_input(1, 1), vec![false]);
+        assert_eq!(analysis.write_input(1, 32), vec![false; 32]);
+        assert_eq!(analysis.write_input(usize::MAX, 32), vec![false; 32]);
     }
 }

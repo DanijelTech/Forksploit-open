@@ -170,11 +170,14 @@ impl TokenContext {
         SC: Scheduler<State = EVMFuzzState> + Clone + 'static,
     {
         if self.is_weth {
-            let ctx = &self.swaps[0].route[0];
-            if let PairContextTy::Weth(ctx) = ctx {
+            let Some(first) = self.swaps.first().and_then(|s| s.route.first()) else {
+                return None;
+            };
+            if let PairContextTy::Weth(ctx) = first {
                 ctx.deref().borrow_mut().transform(&to, &to, amount_in, state, vm, true);
             } else {
-                panic!("Invalid weth context");
+                tracing::error!("is_weth set but the first swap route is not a WETH context");
+                return None;
             }
         } else if self.swaps.is_empty() {
             // No DEX liquidity for this token at all -- fall back to
@@ -202,7 +205,10 @@ impl TokenContext {
                     match &path_ctx.route[path_len - nth - 2] {
                         PairContextTy::Uniswap(ctx) => ctx.borrow().pair_address,
                         PairContextTy::UniswapV3(_) => EVMAddress::from_slice(&V3_TOKEN_HOLDER),
-                        PairContextTy::Weth(_ctx) => panic!("Invalid weth context"),
+                        PairContextTy::Weth(_ctx) => {
+                            tracing::error!("WETH context in a non-terminal swap route position");
+                            return None;
+                        }
                     }
                 };
 
@@ -305,13 +311,17 @@ impl TokenContext {
         SC: Scheduler<State = EVMFuzzState> + Clone + 'static,
     {
         if self.is_weth {
-            if let PairContextTy::Weth(ctx) = &self.swaps[0].route[0] {
+            let Some(first) = self.swaps.first().and_then(|s| s.route.first()) else {
+                return None;
+            };
+            if let PairContextTy::Weth(ctx) = first {
                 ctx.deref()
                     .borrow_mut()
                     .transform(&src, &EVMAddress::zero(), amount_in, state, vm, false)
                     .map(|_| ());
             } else {
-                panic!("Invalid weth context");
+                tracing::error!("is_weth set but the first swap route is not a WETH context");
+                return None;
             }
         } else {
             if self.swaps.is_empty() {

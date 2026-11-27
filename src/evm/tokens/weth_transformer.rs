@@ -93,13 +93,18 @@ impl PairContext for WethContext {
         let mut interp = Interpreter::new_with_memory_limit(call.clone(), 1e10 as u64, false, MEM_LIMIT);
         let ir = vm.host.run_inspect(&mut interp, state);
         if !is_call_success!(ir) {
-            println!(
-                "call: {:?} => {:?} {:?}",
+            // A WETH withdraw can legitimately fail against real fork state
+            // (e.g. the simulated balance is not actually held). That is a
+            // failed transformation, not a reason to abort the whole run.
+            tracing::error!(
+                "Weth call failed (caller {:?}, address {:?}, input {}): {:?} {:?}",
                 call.caller,
                 call.address,
-                hex::encode(call.input)
+                hex::encode(call.input),
+                ir,
+                interp.return_value()
             );
-            panic!("Weth call failed: {:?} {:?}", ir, interp.return_value());
+            return None;
         }
 
         Some((*next, amount))

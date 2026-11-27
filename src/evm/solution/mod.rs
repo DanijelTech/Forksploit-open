@@ -773,9 +773,19 @@ fn get_router(trace: &[Tx]) -> String {
         .unwrap_or_default()
 }
 
+/// First four hex digits of an on-chain target, for the generated contract
+/// name. A short/malformed `--target` must not panic on a fixed byte slice.
+fn onchain_contract_name_suffix(target: &str) -> &str {
+    target
+        .strip_prefix("0x")
+        .unwrap_or(target)
+        .get(..4)
+        .unwrap_or("")
+}
+
 fn make_contract_name(cli_args: &CliArgs) -> String {
     if cli_args.is_onchain {
-        return format!("C{}", &cli_args.target[2..6]);
+        return format!("C{}", onchain_contract_name_suffix(&cli_args.target));
     }
 
     let now = SystemTime::now()
@@ -1188,6 +1198,14 @@ mod tests {
             is_confirmed_bug_type("Invariant Violation"),
             "an Invariant Violation plan must be labelled sim-confirmed, not sim-review"
         );
+    }
+
+    #[test]
+    fn onchain_contract_name_suffix_never_panics_on_short_targets() {
+        assert_eq!(onchain_contract_name_suffix("0xdeadbeef"), "dead");
+        assert_eq!(onchain_contract_name_suffix("0x"), "");
+        assert_eq!(onchain_contract_name_suffix(""), "");
+        assert_eq!(onchain_contract_name_suffix("abc"), "");
     }
 
     /// W3: the generated exploit templates must pay the beneficiary with a
