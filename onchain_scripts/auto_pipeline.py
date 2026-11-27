@@ -1388,6 +1388,23 @@ PLAN_OVERSIZED_GAS = "oversized_gas"
 # is structurally impossible to award it without a real, measured asset
 # movement. A simulation ("sim-confirmed"), a fork replay, or a clean-but-
 # zero execution (PLAN_EXECUTED_NO_PROFIT) can never reach this tier.
+def net_profit_for_recovery(
+    delta: int, gas_spent_wei: int, recovery_is_funding: bool, confirmed: bool,
+) -> int:
+    """Net profit from the recovery wallet's measured delta.
+
+    Normally the funding wallet and the recovery wallet are different, so the
+    delta is GROSS and the gas bill must be subtracted. When they are the same
+    address AND the plan confirmed, the funding wallet already paid the gas out
+    of the very balance the delta was measured on, so subtracting it again
+    would double-count it. On a non-confirmed plan `delta` is 0 by contract,
+    not a measured balance change, so the real gas loss must still be shown.
+    """
+    if recovery_is_funding and confirmed:
+        return delta
+    return net_profit_wei(delta, gas_spent_wei)
+
+
 def is_chain_verified(status: str, recovery_delta_wei: int, token_gain: bool = False) -> bool:
     """True only when `status` is PLAN_CONFIRMED and the recovery wallet was
     observed to gain real assets. The native delta must be strictly positive,
@@ -2193,6 +2210,7 @@ def execute_plan(
     gas_ledger = GasLedger()
     recovery_checksum = Web3.to_checksum_address(recovery_wallet)
     recovery_balance_before = w3.eth.get_balance(recovery_checksum)
+    recovery_is_funding = recovery_checksum == Web3.to_checksum_address(acct.address)
 
     # Snapshot every touched token's recovery-wallet balance BEFORE the plan,
     # so a gain sent directly to the recovery wallet (not through
@@ -2216,7 +2234,12 @@ def execute_plan(
         # exits that still spent gas (a reverted step, a failed funding
         # top-up) -- those costs are real and must not vanish just because
         # the plan didn't confirm.
-        base = (status, delta, gas_ledger.spent_wei, net_profit_wei(delta, gas_ledger.spent_wei))
+        base = (
+            status,
+            delta,
+            gas_ledger.spent_wei,
+            net_profit_for_recovery(delta, gas_ledger.spent_wei, recovery_is_funding, status == PLAN_CONFIRMED),
+        )
         # `return_units` (opt-in) appends the real gas UNITS for the
         # structured proof's `gas_used`. Default is the documented 4-tuple,
         # so every existing caller keeps working unchanged.
@@ -2644,16 +2667,24 @@ def execute_plan(
     plan["token_gain_detected"] = bool(gained_tokens)
     if delta > 0 or gained_tokens:
         token_note = "".join(f", +{d} of {token} (raw units)" for token, d in gained_tokens.items())
-        net = net_profit_wei(delta, gas_ledger.spent_wei)
+        net = net_profit_for_recovery(delta, gas_ledger.spent_wei, recovery_is_funding, True)
         # Report NET, not just gross: the gas bill is what the funding
         # wallet really paid, and a plan that gained less than it cost is
         # a net loss -- a bare "gained X" would overstate it.
-        net_note = (
-            f" -- net {format_wei_signed(w3, net)} {native_symbol_for_w3(w3)} after "
-            f"{w3.from_wei(gas_ledger.spent_wei, 'ether')} {native_symbol_for_w3(w3)} gas "
-            f"({gas_ledger.tx_count} tx)"
-            + (f" -- NET LOSS, cost more gas than it recovered" if net < 0 else "")
-        )
+        if recovery_is_funding:
+            net_note = (
+                f" -- net {format_wei_signed(w3, net)} {native_symbol_for_w3(w3)} (funding and recovery "
+                f"wallet are the same, so the measured delta is already net of the "
+                f"{w3.from_wei(gas_ledger.spent_wei, 'ether')} {native_symbol_for_w3(w3)} gas; "
+                f"{gas_ledger.tx_count} tx)"
+            )
+        else:
+            net_note = (
+                f" -- net {format_wei_signed(w3, net)} {native_symbol_for_w3(w3)} after "
+                f"{w3.from_wei(gas_ledger.spent_wei, 'ether')} {native_symbol_for_w3(w3)} gas "
+                f"({gas_ledger.tx_count} tx)"
+                + (f" -- NET LOSS, cost more gas than it recovered" if net < 0 else "")
+            )
         tee.log(
             f"CONFIRMED: plan '{plan['contract_name']}' executed end to end on real chain state -- recovery "
             f"wallet {recovery_wallet} gained {w3.from_wei(delta, 'ether')} {native_symbol_for_w3(w3)} "

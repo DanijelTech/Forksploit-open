@@ -1,7 +1,11 @@
 # Author: DanyTech
+import glob
 import os
-import requests
+import shutil
+import subprocess
 import uuid
+
+import requests
 
 def post_comment_to_pr(pr_number, token, message):
     """
@@ -65,7 +69,16 @@ def parse_res(file):
 UID = str(uuid.uuid4())
 
 def parse_all():
-    os.system(f"mkdir {UID} && mv res_* {UID} && aws s3 cp {UID} s3://cilogs-forksploit/{UID} --recursive")
+    os.makedirs(UID, exist_ok=True)
+    moved = 0
+    for path in glob.glob("res_*"):
+        shutil.move(path, UID)
+        moved += 1
+    if moved:
+        subprocess.run(
+            ["aws", "s3", "cp", UID, f"s3://cilogs-forksploit/{UID}", "--recursive"],
+            check=False,
+        )
 
     found = 0
     md = DEFAULT_MD

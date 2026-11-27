@@ -618,7 +618,21 @@ impl ContractLoader {
         let mut prefix_file_count: HashMap<String, u8> = HashMap::new();
         let mut contract_combined_json_info = None;
         let mut setup_spec: Option<crate::evm::setup::SetupSpec> = None;
-        for i in glob(p).expect("not such folder") {
+        let paths = match glob(p) {
+            Ok(paths) => paths,
+            Err(e) => {
+                // A malformed target glob is user input, not a reason to
+                // abort the process with a panic.
+                error!("invalid target glob {p:?}: {e}; loading no contracts");
+                return Self {
+                    contracts: vec![],
+                    abis: vec![],
+                    setup_data: None,
+                    setup_spec: None,
+                };
+            }
+        };
+        for i in paths {
             match i {
                 Ok(path) => {
                     // PHASE 6.1: skip paths whose name is not valid UTF-8.

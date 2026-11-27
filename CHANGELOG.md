@@ -14,6 +14,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [Unreleased] — audit hardening (2026-11-27)
+
+### Fixed
+
+- The `--fuzz-seconds` budget is now enforced even while the fuzzer child is
+  silent (a blocking `readline()` could previously hang forever).
+- A later exploit step or atomic batch that reverts is `NOT CONFIRMED`, not
+  `INCONCLUSIVE` (the X2 class, previously only fixed for step 0).
+- Multi-step FLAT plans are gas-measured as the one `executeBatch` transaction
+  that is actually sent, not as the largest individual step.
+- Token-only exploits now earn `chain-verified`; token balances are snapshotted
+  before the plan so direct-to-recovery gains are counted; the same
+  funding/recovery wallet no longer double-counts gas.
+- Rust no longer panics on adversarial bytecode / on-chain return data in
+  `sha3_bypass`, `constant_pair`, `weth_transformer`, `tokens/mod`; a short
+  `--target` and an invalid glob also degrade safely.
+
+### Security
+
+- The local dashboard refuses non-loopback `Host` headers (DNS rebinding) and
+  cross-origin state-changing requests (CSRF).
+- `deploy_sepolia_demo.py` refuses to sign unless the RPC serves Sepolia
+  (chain id 11155111) and warns on a world-readable key file.
+- `evaluate.py` no longer passes `target.txt` lines to a shell.
+- Docker workflows now trigger on `main` (they targeted a non-existent
+  `master` branch).
+
+See `docs/project/LIMITATIONS.md` §I for the fixes with proofs and the
+remaining (documented) limits.
+
+---
+
 ## [0.0.1] — the open-source release
 
 The first public, open-source tag of ForkSploit, published to invite the

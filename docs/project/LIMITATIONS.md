@@ -205,3 +205,77 @@ Former limitations that have been closed (with proof):
 - Wrong classification of an `eth_estimateGas` revert as `INCONCLUSIVE`
   (X2 → now `NOT_CONFIRMED`).
 - Concolic pool (D3) and `--jobs` clamp to cores.
+
+---
+
+## I. Audit findings (2026-11-27)
+
+A fresh audit ran the full build/test baseline (Rust: 144 passed + the 10
+network-only failures above; Python: 258 passed, 3 skipped) and reviewed the
+signing, proof, gas, dashboard and panic surfaces. These were fixed, each with
+a regression test where the code path is offline-testable:
+
+- **F1 — fuzz budget could hang forever.** `run_fuzzer` used a blocking
+  `stdout.readline()`, so a silent child (e.g. a long Z3 solve) never reached
+  the elapsed-time check. Now a reader thread + queue makes silence a 200 ms
+  poll, and the budget terminates the child. Test:
+  `test_pipeline_resilience.py::FuzzerBudgetTest` (real silent subprocess).
+- **F2 — later-step reverts were mislabelled `INCONCLUSIVE`.** The X2 fix only
+  covered the explicit first-step `eth_estimateGas`; `send_call`'s own estimate
+  for step >= 2 / the atomic batch raised `ContractLogicError` to `main()`'s
+  generic catch. Now caught in `execute_plan` and reported `NOT CONFIRMED`.
+- **F3 — gas gate measured the wrong execution shape.** A multi-step FLAT plan
+  is sent as ONE `executeBatch` tx, but `estimate_plan_gas_on_fork` judged the
+  largest single step, so a batch whose SUM exceeds the block limit passed the
+  gate. It now measures the real batch (and keeps the per-step list for the
+  report). Tests: `test_gas_fit.py`, `test_gas_oversized_gate.py`.
+- **F4 — token-only exploits could never be `chain-verified`.** `CONFIRMED`
+  accepted a token gain, but `is_chain_verified(status, native_delta)` required
+  a positive NATIVE delta and `build_proof` then added a contradictory blocker.
+  `token_gain` is now part of the predicate/proof and is propagated through
+  `strategy_layer`. Tests: `test_chain_verified.py`, `test_proof.py`.
+- **F5 — direct token gains to the recovery wallet were lost.** Token balances
+  were snapshotted AFTER the plan, so only the AttackWallet sweep was measured.
+  They are now snapshotted BEFORE the plan.
+- **F6 — same funding/recovery wallet double-counted gas.** The native delta
+  already reflects gas paid from that same balance; subtracting the gas bill
+  again understated net profit. `net_profit_for_recovery` now handles it.
+  Test: `test_execute_plan_net.py::SameWalletNetProfitTest`.
+- **F7 — Rust panics on adversarial input.** `sha3_bypass` sliced shadow memory
+  with unchecked `offset + len` and indexed it unchecked (CALLDATALOAD past
+  calldata, huge CALLDATACOPY offsets), and panicked on unknown opcodes;
+  `constant_pair` panicked on malformed return data; `weth_transformer` and
+  `tokens/mod` panicked on failed/invalid WETH calls; `make_contract_name`
+  sliced `&target[2..6]`; an invalid glob panicked. All now degrade safely
+  (untainted/empty/`None`), with tests in the modules.
+- **F8 — security/CI.** The dashboard now rejects non-loopback `Host` headers
+  and cross-origin state-changing requests; `deploy_sepolia_demo.py` verifies
+  chain id 11155111 before signing and warns on a world-readable key;
+  `evaluate.py` no longer runs `target.txt` through a shell; Docker workflows
+  triggered on the non-existent `master` branch and now use `main`.
+
+Still open after the audit (deliberately not changed without live validation):
+
+- **I1. Global gas cap.** `gas_utils.MAX_GAS_LIMIT = 8_000_000` applies to
+  every chain. It is correct for ETC (whose block limit fluctuates around
+  8M and once poisoned a nonce), but it refuses a legitimate >8M-gas plan on
+  Ethereum (block limit ~30M). Closing it needs a per-chain cap measured on
+  each target chain.
+- **I2. Token gains are not valued.** `net_profit_wei` subtracts the NATIVE gas
+  bill, so a token-only plan reports a negative net even when the token is
+  worth more. `chain-verified` is now correct, but no token price feed is
+  consulted (deliberately: a wrong price is worse than none).
+- **I3. Branch coverage is not a negative-result gate.** The verdict requires
+  >= 80% instruction coverage, >= 300 s and `--detectors all`, and REPORTS
+  branch coverage, but a run with poor branch coverage can still be labelled
+  "no bug found (bounded)". A branch floor needs a calibrated threshold.
+- **I4. The dashboard is guarded, not authenticated.** Loopback-only Host and
+  same-origin state changes block browser CSRF/DNS-rebinding, but any local
+  process that can reach 127.0.0.1 can still drive it. Never expose the port.
+- **I5. `get_uniswap_info` still panics on an unknown provider key.** That key
+  is produced only by this repository's own pair discovery, so it is an
+  internal invariant rather than external data; adding a provider without a
+  table entry would crash. Making it return `Option` is the clean fix.
+- **I6. SIGTERM cuts an in-flight Z3 solve.** The Python budget now stops a
+  silent fuzzer, but termination is abrupt; the corpus/logs already on disk
+  remain valid and a rerun continues from them.

@@ -24,16 +24,41 @@ Never write "done" in a commit, doc, or report without a reproducible proof
 ```bash
 cargo build --release            # must end with 0 errors, 0 project warnings
 cargo test --release             # see "Known failing tests" below
-cd onchain_scripts && python -m pytest -q   # Python side: 232 passed
+cd onchain_scripts && python -m pytest -q   # Python side: 258 passed, 3 skipped
 ```
 
 Rust is pinned via `rust-toolchain.toml` to **`nightly-2026-10-15`**. Long
 test runs exceed the terminal soft timeout; run them in the background and
 poll a log file.
 
+### Audit hardening (2026-11-27)
+
+A fresh audit found and fixed concrete defects; the full list and the
+remaining (documented) limits are in `docs/project/LIMITATIONS.md` §I. The
+high-value fixes:
+
+- `--fuzz-seconds` is now a real wall-clock budget even while the fuzzer is
+  silent (previously a blocking `readline()` could hang forever).
+- A later step / atomic batch that reverts is `NOT CONFIRMED`, not
+  `INCONCLUSIVE` (the X2 class, previously fixed only for step 0).
+- Multi-step FLAT plans are gas-measured as the ONE `executeBatch` tx that is
+  actually sent, not as the largest individual step.
+- Token-only exploits count as `chain-verified`, and token balances are
+  snapshotted BEFORE the plan so direct-to-recovery gains are not lost.
+- Rust no longer panics on adversarial bytecode/return data in
+  `sha3_bypass`, `constant_pair`, `weth_transformer`, `tokens/mod`; a short
+  `--target` cannot panic the contract namer; an invalid glob returns an
+  empty loader.
+- The dashboard rejects non-loopback `Host` headers (DNS rebinding) and
+  cross-origin state-changing requests (CSRF); `deploy_sepolia_demo.py`
+  refuses to sign unless the RPC really serves Sepolia; `evaluate.py` no
+  longer runs `target.txt` through a shell.
+- Docker workflows now trigger on `main` (they targeted a non-existent
+  `master` branch).
+
 ### Known failing tests (not code bugs)
 
-`cargo test --release` reports **140 passed, 10 failed**. All 10 depend on a
+`cargo test --release` reports **144 passed, 10 failed**. All 10 depend on a
 live public RPC endpoint **or** on a pinned live balance, and fail **even with
 network egress** (measured) — they are not usable as gates:
 

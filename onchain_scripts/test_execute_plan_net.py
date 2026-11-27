@@ -26,7 +26,7 @@ from web3.datastructures import AttributeDict  # noqa: E402
 
 import auto_pipeline  # noqa: E402
 import gas_oracle  # noqa: E402
-from auto_pipeline import PLAN_CONFIRMED, execute_plan  # noqa: E402
+from auto_pipeline import PLAN_CONFIRMED, execute_plan, net_profit_for_recovery  # noqa: E402
 
 RECOVERY = "0x" + "22" * 20
 TARGET = "0x" + "33" * 20
@@ -142,6 +142,21 @@ class ExecutePlanNetTest(unittest.TestCase):
         self.assertIn("CONFIRMED", joined)
         self.assertIn("net", joined)
         self.assertIn("gas", joined)
+
+
+class SameWalletNetProfitTest(unittest.TestCase):
+    def test_same_wallet_delta_is_already_net_of_gas(self):
+        # When funding == recovery, the measured CONFIRMED delta already
+        # reflects the gas paid from that same balance; subtracting it again
+        # is wrong.
+        self.assertEqual(net_profit_for_recovery(100, 10, True, True), 100)
+        self.assertEqual(net_profit_for_recovery(100, 10, False, True), 90)
+
+    def test_same_wallet_failure_still_shows_the_gas_loss(self):
+        # On a non-confirmed plan delta is 0 by contract, not a measured
+        # balance change, so the real gas loss must still be reported.
+        self.assertEqual(net_profit_for_recovery(0, 10, True, False), -10)
+        self.assertEqual(net_profit_for_recovery(0, 10, False, False), -10)
 
 
 class ExecutePlanNetLossTest(unittest.TestCase):
