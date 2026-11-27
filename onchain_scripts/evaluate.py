@@ -1,5 +1,6 @@
 # Author: DanyTech
 import os
+import shlex
 import sys
 from multiprocessing import Pool
 import subprocess
@@ -17,9 +18,14 @@ def clip(content):
     return content
 
 def run(target):
-    cmd = f'timeout 30m {target}'
-    print(cmd)
-    process = subprocess.Popen(cmd, shell=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    if not target.strip():
+        return
+    # target.txt is a list of commands, but it is still an external file:
+    # never hand it to a shell. shlex.split keeps the same argument shape
+    # without letting a line execute arbitrary shell metacharacters.
+    cmd = ["timeout", "30m", *shlex.split(target)]
+    print(" ".join(cmd))
+    process = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     stdout, stderr = process.communicate()
 
     print("exit code: ", process.returncode)

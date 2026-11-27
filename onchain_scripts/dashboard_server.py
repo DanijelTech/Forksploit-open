@@ -38,6 +38,7 @@ import time
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
+from urllib.parse import urlparse
 
 HERE = Path(__file__).parent
 sys.path.insert(0, str(HERE))  # so sibling modules import the same way the CLI scripts themselves do
@@ -224,6 +225,46 @@ def _serialize_parser(parser: argparse.ArgumentParser) -> list:
 
 
 app = FastAPI(title="ForkSploit Dashboard")
+
+# The dashboard is a local control plane that can launch scripts signing real
+# transactions. Binding to 127.0.0.1 is necessary but not sufficient: a
+# malicious web page can still make a browser POST to localhost (CSRF), and
+# DNS rebinding can point an attacker-controlled name at 127.0.0.1. Reject any
+# non-loopback Host header, and any state-changing request whose Origin is not
+# loopback. Requests without an Origin (curl, the CLI, server_run.sh's probe)
+# are still allowed -- only browsers attach Origin.
+_LOCAL_HOSTNAMES = {"127.0.0.1", "localhost", "::1"}
+
+
+def _header_hostname(value: str) -> str:
+    value = value.strip()
+    if value.startswith("["):
+        end = value.find("]")
+        return value[1:end] if end != -1 else value
+    return value.rsplit(":", 1)[0] if ":" in value else value
+
+
+@app.middleware("http")
+async def local_only_guard(request, call_next):
+    host = _header_hostname(request.headers.get("host", ""))
+    if host and host not in _LOCAL_HOSTNAMES:
+        return JSONResponse(
+            {"error": "refusing a non-loopback Host header -- this dashboard is local-only"},
+            status_code=403,
+        )
+    if request.method in {"POST", "PUT", "PATCH", "DELETE"}:
+        origin = request.headers.get("origin")
+        if origin:
+            try:
+                origin_host = urlparse(origin).hostname
+            except ValueError:
+                origin_host = None
+            if origin_host not in _LOCAL_HOSTNAMES:
+                return JSONResponse(
+                    {"error": "refusing a cross-origin state-changing request"},
+                    status_code=403,
+                )
+    return await call_next(request)
 
 
 @app.middleware("http")

@@ -31,13 +31,37 @@ from gas_utils import build_precise_tx, describe_actual_cost
 
 HERE = Path(__file__).parent
 RPC_URL = "https://ethereum-sepolia.publicnode.com"
+# This script signs and broadcasts real transactions. It is hardcoded for
+# Sepolia, so refuse to sign if the endpoint serves any other chain -- a
+# hijacked/typo'd RPC must never turn a test deploy into a mainnet one.
+EXPECTED_CHAIN_ID = 11155111
 
-with open(HERE / "key.txt") as f:
+KEY_FILE = HERE / "key.txt"
+try:
+    if KEY_FILE.stat().st_mode & 0o077:
+        print(
+            f"WARNING: {KEY_FILE} is readable by group/other -- chmod 600 it.",
+            file=sys.stderr,
+        )
+except OSError:
+    pass
+
+with open(KEY_FILE) as f:
     PRIVATE_KEY = f.read().strip()
 
 w3 = Web3(Web3.HTTPProvider(RPC_URL))
 acct = Account.from_key(PRIVATE_KEY)
 print("Deployer:", acct.address)
+
+chain_id = w3.eth.chain_id
+print("Chain ID:", chain_id)
+if chain_id != EXPECTED_CHAIN_ID:
+    print(
+        f"ERROR: {RPC_URL} serves chain id {chain_id}, but this script only deploys to "
+        f"Sepolia ({EXPECTED_CHAIN_ID}). Refusing to sign.",
+        file=sys.stderr,
+    )
+    sys.exit(2)
 
 balance = w3.eth.get_balance(acct.address)
 print("Balance:", w3.from_wei(balance, "ether"), "ETH")
@@ -45,8 +69,6 @@ if balance == 0:
     print("ERROR: account not funded yet. Fund it and re-run.")
     sys.exit(1)
 
-chain_id = w3.eth.chain_id
-print("Chain ID:", chain_id)
 nonce = w3.eth.get_transaction_count(acct.address)
 
 

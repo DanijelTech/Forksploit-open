@@ -20,6 +20,7 @@ check: the server serves index.html/app.js/style.css with HTTP 200. Skips
 
 Run: python -m unittest onchain_scripts/test_dashboard_ui.py -v
 """
+import http.client
 import re
 import socket
 import subprocess
@@ -168,6 +169,96 @@ class DashboardServedTest(unittest.TestCase):
                         # serves a stale UI after an update.
                         self.assertIn("no-store", r.headers.get("Cache-Control", ""),
                                       f"{path} must be Cache-Control: no-store")
+        finally:
+            import os
+            import signal
+            try:
+                os.killpg(os.getpgid(proc.pid), signal.SIGTERM)
+            except Exception:
+                pass
+            try:
+                proc.wait(timeout=5)
+            except Exception:
+                pass
+
+
+@unittest.skipUnless(SERVER.exists(), f"{SERVER} not found")
+class DashboardLocalOnlyGuardTest(unittest.TestCase):
+    """The dashboard launches scripts that sign real transactions, so a
+    loopback bind is not enough: a browser can POST to localhost from any
+    page (CSRF), and DNS rebinding can point an attacker name at 127.0.0.1.
+    The guard must reject a non-loopback Host and a cross-origin
+    state-changing request, while leaving CLI/curl requests (no Origin)
+    working."""
+
+    def _have_deps(self):
+        try:
+            import fastapi  # noqa: F401
+            import uvicorn  # noqa: F401
+            return True
+        except Exception:
+            return False
+
+    def test_non_loopback_host_and_cross_origin_are_refused(self):
+        if not self._have_deps():
+            self.skipTest("fastapi/uvicorn not installed")
+        s = socket.socket()
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+        s.close()
+        proc = subprocess.Popen(
+            [sys.executable, str(SERVER), "--port", str(port)],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            cwd=str(HERE), start_new_session=True,
+        )
+        try:
+            import urllib.request
+
+            deadline = time.time() + 25
+            while time.time() < deadline:
+                try:
+                    with urllib.request.urlopen(f"http://127.0.0.1:{port}/", timeout=1) as r:
+                        if r.status == 200:
+                            break
+                except Exception:
+                    time.sleep(0.3)
+
+            def request(method, path, body=None, headers=None):
+                conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+                conn.request(method, path, body=body, headers=headers or {})
+                resp = conn.getresponse()
+                resp.read()
+                conn.close()
+                return resp.status
+
+            # DNS-rebinding shape: the TCP connection is loopback, but the
+            # browser's Host header names the attacker's domain.
+            self.assertEqual(
+                request("GET", "/api/state", headers={"Host": "evil.example"}),
+                403,
+            )
+            # CSRF shape: a page on another origin POSTs to localhost.
+            self.assertEqual(
+                request(
+                    "POST", "/api/wallet-policy", body=b"{}",
+                    headers={"Content-Type": "application/json", "Origin": "https://evil.example"},
+                ),
+                403,
+            )
+            # A loopback Origin passes the guard; FastAPI then rejects the
+            # incomplete body with a validation error (never 403).
+            loopback_status = request(
+                "POST", "/api/wallet-policy", body=b"{}",
+                headers={"Content-Type": "application/json", "Origin": f"http://127.0.0.1:{port}"},
+            )
+            self.assertNotEqual(loopback_status, 403)
+            self.assertIn(loopback_status, (400, 422))
+            # CLI/curl requests carry no Origin and must still work.
+            self.assertNotEqual(
+                request("POST", "/api/wallet-policy", body=b"{}",
+                        headers={"Content-Type": "application/json"}),
+                403,
+            )
         finally:
             import os
             import signal
