@@ -14,7 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
-## [Unreleased] — audit hardening (2026-11-27)
+## [0.0.2] — 2026-11-27 — audit hardening
 
 ### Fixed
 
@@ -311,4 +311,5 @@ increase) is ever presented as a demonstrated attack.
   `AGPL-3.0-or-later`, Python layer `Apache-2.0`, on-chain primitives
   Proprietary, dashboard `MIT`, documentation `CC-BY-4.0`.
 
+[0.0.2]: https://github.com/DanijelTech/Forksploit-open/releases/tag/v0.0.2
 [0.0.1]: https://github.com/DanijelTech/ForkSploit/releases/tag/v0.0.1
