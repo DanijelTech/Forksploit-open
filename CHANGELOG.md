@@ -38,8 +38,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `deploy_sepolia_demo.py` refuses to sign unless the RPC serves Sepolia
   (chain id 11155111) and warns on a world-readable key file.
 - `evaluate.py` no longer passes `target.txt` lines to a shell.
-- Docker workflows now trigger on `main` (they targeted a non-existent
-  `master` branch).
+- Docker ARM/x86 workflows are manual-only (`workflow_dispatch`): they need a
+  funded AWS account for ephemeral EC2 runners, so they are not push/PR checks.
 
 See `docs/project/LIMITATIONS.md` §I for the fixes with proofs and the
 remaining (documented) limits.

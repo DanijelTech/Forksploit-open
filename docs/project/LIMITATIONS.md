@@ -251,8 +251,8 @@ a regression test where the code path is offline-testable:
 - **F8 — security/CI.** The dashboard now rejects non-loopback `Host` headers
   and cross-origin state-changing requests; `deploy_sepolia_demo.py` verifies
   chain id 11155111 before signing and warns on a world-readable key;
-  `evaluate.py` no longer runs `target.txt` through a shell; Docker workflows
-  triggered on the non-existent `master` branch and now use `main`.
+  `evaluate.py` no longer runs `target.txt` through a shell; the Docker ARM/x86
+  workflows are manual-only because they need a funded AWS EC2 runner.
 
 Still open after the audit (deliberately not changed without live validation):
 

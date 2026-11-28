@@ -1,8 +1,11 @@
 name: Docker Build X86
 
+# Manual-only. These jobs start an ephemeral AWS EC2 runner and push images,
+# so they need FUNDED AWS/DockerHub/GHCR credentials. They are NOT part of
+# push/PR CI: without those credentials every push would show failing checks.
+# Run from the Actions tab (workflow_dispatch) when the secrets are funded.
 on:
-  push:
-    branches: ["main"]
+  workflow_dispatch:
 
 permissions: write-all
 

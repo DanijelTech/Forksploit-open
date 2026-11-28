@@ -53,8 +53,8 @@ high-value fixes:
   cross-origin state-changing requests (CSRF); `deploy_sepolia_demo.py`
   refuses to sign unless the RPC really serves Sepolia; `evaluate.py` no
   longer runs `target.txt` through a shell.
-- Docker workflows now trigger on `main` (they targeted a non-existent
-  `master` branch).
+- Docker ARM/x86 workflows are manual-only (`workflow_dispatch`): they need a
+  funded AWS account for ephemeral EC2 runners, so they are not push/PR checks.
 
 ### Known failing tests (not code bugs)
 
