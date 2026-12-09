@@ -85,7 +85,8 @@ from wallet_policy import enforce_wallet_policy
 
 # Verified live against the official aave-dao/aave-address-book repo
 # (src/AaveV3Sepolia.sol) before this script was written -- never guessed.
-AAVE_V3_SEPOLIA_POOL = "0x6Ae43d3271ff6888e7Fc43Fd7321a503ff738951"
+# The Sepolia pool address itself lives in chains.AAVE_V3_POOLS (the single
+# source of truth this script reads via `AAVE_V3_POOLS[args.chain]`).
 AAVE_V3_SEPOLIA_FAUCET = "0xC959483DBa39aa9E78757139af0e9a2EDEb3f42D"
 AAVE_V3_SEPOLIA_DAI = "0xFF34B3d4Aee8ddCd6F9AFFFB6Fe49bD371b8a357"
 DAI_DECIMALS = 18

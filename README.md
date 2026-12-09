@@ -639,9 +639,9 @@ cargo test --release -- \
   --skip uniswap::tests::test_get_pair \
   --skip uniswap::tests::test_fetch_uniswap_path \
   --skip endpoints::tests::test_get_balance
-# -> 139 passed, 0 failed
+# -> 143 passed, 0 failed
 
-# 2) Python: doctor + pytest (232 passed without anvil/solc)
+# 2) Python: doctor + pytest (258 passed, 3 skipped without anvil/solc)
 ./forksploit.sh --doctor --no-install
 python -m pytest onchain_scripts -q -p no:cacheprovider
 ```

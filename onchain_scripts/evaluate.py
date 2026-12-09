@@ -1,4 +1,16 @@
 # Author: DanyTech
+"""evaluate.py -- bulk-run a list of already-formed ForkSploit commands.
+
+Reads `target.txt` (one FULL command line per line, e.g.
+`./target/release/forksploit evm -t <addr> -c etc -u <rpc> ...`) and runs
+each under a 30-minute timeout, in parallel. Writes `slow.txt` (mean
+exec/sec < 500), `solution.txt` ("Found a solution" in stdout) and
+`crash.txt` (a Rust panic backtrace) for later triage.
+
+There is no `--help`/argparse: the input file IS the interface. The
+binary path is part of each line, never assumed -- this script does not
+pick a binary for you.
+"""
 import os
 import shlex
 import sys
@@ -6,10 +18,8 @@ from multiprocessing import Pool
 import subprocess
 
 if not os.path.exists('target.txt'):
-    print('No target.txt file found. Run "python3 immunefi.py > target.txt" first.')
+    print('No target.txt file found. Create one with one full command per line.')
     sys.exit(1)
-
-BIN = "../cli/target/release/cli"
 
 
 def clip(content):

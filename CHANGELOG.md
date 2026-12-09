@@ -14,6 +14,42 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [Unreleased]
+
+### Fixed
+
+- `auto_pipeline.build_proof` stored the imported `net_profit_wei` **function**
+  instead of the integer `net_profit` argument. `Proof.net_profit_wei` was
+  therefore a function object and `Proof.to_dict()` was not JSON-serializable,
+  contradicting its own contract. `test_proof.py` now asserts the numeric value
+  and actually calls `json.dumps` on the result.
+- `strategy_layer.compose_plan` computed the W5 dependency report and then
+  discarded it, so a detected dependency cycle was silently hidden. The notes
+  and a `dependency_cycle` flag now ride on the composed plan, are logged by
+  `run_chain_attempts`, and are pinned by `test_pipeline_resilience.py`.
+- `batch_pipeline.py` now builds the same structured `Proof` (and logs its
+  `blockers`) as `auto_pipeline.py`, so a batch run explains a rejected plan
+  exactly like a single-target run.
+
+### Removed
+
+- Dead constants `ERC20_TRANSFER_SELECTOR` and `AAVE_V3_SEPOLIA_POOL`, plus
+  unused imports in `dashboard_server.py`, `gas_oracle.py` and
+  `materialize_plan.py`. `FORK_SIM_ENABLED_DEFAULT` is now the real default for
+  `--no-preflight` instead of an unused, documented-only constant.
+
+### Documentation
+
+- Measured baselines: `cargo test --release` → 144 passed / 10 failed (CI with
+  `--skip` → 143 passed / 0 failed / 11 filtered); `pytest onchain_scripts` →
+  258 passed / 3 skipped.
+- `evaluate.py` documented truthfully (no argparse, no assumed binary path);
+  the stale `../cli/target/release/cli` reference is gone.
+- The Mordor benchmark's `native_balance` false-positive cause is marked as
+  fixed in `contract_utils.rs` instead of being presented as current.
+
+---
+
 ## [0.0.2] — 2026-11-27 — audit hardening
 
 ### Fixed

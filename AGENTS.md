@@ -62,7 +62,7 @@ high-value fixes:
 live public RPC endpoint **or** on a pinned live balance, and fail **even with
 network egress** (measured) — they are not usable as gates:
 
-- `evm::tokens::onchain_pair_discovery::tests::*` (8 tests)
+- `evm::tokens::onchain_pair_discovery::tests::*` (7 tests)
 - `evm::tokens::uniswap::tests::{test_get_pair, test_fetch_uniswap_path}`
 - `evm::onchain::endpoints::tests::test_get_balance` (compares a hardcoded
   live balance that has since changed)
@@ -523,11 +523,13 @@ against the source: only **Weak Randomness (SWC-120)** is real; the six
 `sim-confirmed`/`sim-review` hits (Invariant Violation, Fund Loss, Arbitrary
 Storage Write, Unchecked ecrecover(0), Integer Overflow, Zero Address Setter)
 are false positives or misleading labels, and Stale Guard Counter / Unbounded
-Loop are benign heuristics. Key causes: `native_balance` in Address mode reads
-the sim's `post_state.balance[target]`, which `from_address` leaves at 0
-(`contract_utils.rs`); the caller pool contains `0x…01`, so the prize
-`payable(msg.sender).call` looks like an ecrecover call; and the pc-level
-oracles (arbitrary-slot, overflow) fire on constant slots / compiler helpers.
+Loop are benign heuristics. Key causes at the time of that run: `native_balance`
+in Address mode read the sim's `post_state.balance[target]`, which
+`from_address` left at 0 (since fixed: `from_address`/`from_fork` now fetch the
+real balance and seed it into `evmstate`); the caller pool contains `0x…01`, so
+the prize `payable(msg.sender).call` looks like an ecrecover call; and the
+pc-level oracles (arbitrary-slot, overflow) fire on constant slots / compiler
+helpers.
 See the README for the per-finding proof table.
 
 ## Cross-tool benchmark (real target)

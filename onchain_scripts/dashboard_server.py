@@ -28,7 +28,6 @@ Usage:
     taken by other local services.)
 """
 import argparse
-import json
 import queue
 import signal
 import subprocess
@@ -44,7 +43,7 @@ HERE = Path(__file__).parent
 sys.path.insert(0, str(HERE))  # so sibling modules import the same way the CLI scripts themselves do
 
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 

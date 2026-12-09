@@ -28,11 +28,11 @@
 
 ### 2.1 Known failures (not code bugs)
 
-From `AGENTS.md` (baseline): `cargo test --release` reports **140 passed, 10
+Measured baseline (2026-12-09): `cargo test --release` reports **144 passed, 10
 failed**. All 10 depend on a live public RPC endpoint **or** on pinned live
 state and fail **even with network access**:
 
-* `evm::tokens::onchain_pair_discovery::tests::*` (8 tests),
+* `evm::tokens::onchain_pair_discovery::tests::*` (7 tests),
 * `evm::tokens::uniswap::tests::{test_get_pair, test_fetch_uniswap_path}`,
 * `evm::onchain::endpoints::tests::test_get_balance` (compares hardcoded live
   state that has since changed).
@@ -109,9 +109,9 @@ Binary '…/target/release/forksploit' is still missing -- without it the pipeli
 `--doctor` itself returns 0 (as `test_doctor_reports_and_exits_zero` requires),
 but prints warnings for the missing tools. The other 23 tests expect the main
 menu, which `check_env || exit 1` prevents because the binary is missing. Once
-`cargo build --release` has run, these tests pass (in `AGENTS.md` **232 passed**
-is recorded for the full environment — that is a value from that environment,
-not from this one).
+`cargo build --release` has run, these tests pass. In a full environment
+(built binary, no anvil/solc) the measured suite is **258 passed, 3 skipped**
+(2026-12-09).
 
 ### 3.1 Important Python test files
 
@@ -186,13 +186,13 @@ flowchart TD
 
 ## 8. Open / unmeasured
 
-* **Unmeasured in this environment:** `cargo test --release` was not run (Rust is
-  not installed). The figure "140 passed, 10 failed" is from `AGENTS.md`, not
-  from this document.
-* **Unmeasured:** "232 passed" for Python is from `AGENTS.md` (the full
-  environment with a built binary). In this environment the measured value is
-  **212 passed, 24 failed, 14 skipped** — the failures are all in
-  `test_forksploit_wizard.py` because the binary is missing.
+* **Measured (2026-12-09):** `cargo test --release` → **144 passed, 10 failed**
+  (the 10 are the network/state-dependent tests above); CI with `--skip` →
+  **143 passed, 0 failed, 11 filtered out**.
+* **Measured (2026-12-09):** `pytest onchain_scripts` in a full environment
+  (built binary, no anvil/solc) → **258 passed, 3 skipped**. Without a built
+  binary the 24 `test_forksploit_wizard.py` tests fail (the doctor refuses to
+  continue); they are not code failures.
 * **Unverified:** `integration_test.py` and `proof_w1_w2_w3.sh` were not run in
   this environment (they require anvil/cast/solc or a network).
 * `ci.py` is a helper script for posting a PR comment (S3/aws), not part of the

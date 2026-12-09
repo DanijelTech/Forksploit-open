@@ -230,8 +230,12 @@ python3 gen_chain_fixture.py <N> <dir>
 ## 10. `dex_arbitrage_scanner.py`, `aave_flashloan_runner.py`,
 `deploy_sepolia_demo.py`, `evaluate.py`
 
-These scripts have their own argparse schemas; see their docstrings. `evaluate.py`
-reads `target.txt` and requires `../cli/target/release/cli`.
+`dex_arbitrage_scanner.py`, `aave_flashloan_runner.py` and
+`deploy_sepolia_demo.py` have their own argparse schemas; see their docstrings.
+`evaluate.py` has **no argparse**: it reads `target.txt` (one full command line
+per line, including the binary path) and runs each command under a timeout --
+see its module docstring. It does not assume or require any particular binary
+path.
 
 ---
 

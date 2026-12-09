@@ -12,6 +12,10 @@ anvil fork, ...) without editing code.
 import dataclasses
 import json
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:  # `web3` is imported lazily inside make_w3; this only makes
+    from web3 import Web3  # the annotation resolvable for type checkers.
 
 HERE = Path(__file__).parent
 OVERRIDES_FILE = HERE / "rpc_overrides.json"

@@ -427,7 +427,8 @@ graph TD
 * **Unverified:** whether `dashboard_static/app.js` covers all views —
   `test_dashboard_ui.py` checks this, but this document does not repeat the
   result.
-* **Unmeasured:** the number of tests (232 passed in a `requirements`-full
-  environment) is not part of this document; see [TESTS.md](TESTS.md).
+* **Measured (2026-12-09):** `pytest onchain_scripts` → **258 passed, 3 skipped**
+  in a `requirements`-full environment with a built binary; see
+  [TESTS.md](TESTS.md).
 * `evaluate.py`, `immunefi.py`, `debug_file_generator.py` are helper tools;
   their exact usage is not documented in the code outside docstrings.

@@ -11,6 +11,7 @@ already has.
 
 Run: python -m unittest onchain_scripts/test_proof.py -v
 """
+import json
 import os
 import sys
 import unittest
@@ -48,9 +49,16 @@ class TestBuildProof(unittest.TestCase):
         self.assertTrue(p.chain_verified)
         self.assertEqual(p.gas_used, 123456)
         self.assertEqual(p.blockers, [])
-        # to_dict must be JSON-serialisable shape.
+        # The measured bottom line must be the integer the caller passed,
+        # not a same-named imported helper (a prior bug stored the function
+        # object here and broke JSON serialization of the proof).
+        self.assertEqual(p.net_profit_wei, 10**18 - 10**15)
+        # to_dict must be JSON-serialisable shape AND serialise for real.
         d = p.to_dict()
         self.assertEqual(set(d), {"replayed", "gas_used", "independent", "net_profit_wei", "chain_verified", "blockers"})
+        self.assertEqual(d["net_profit_wei"], 10**18 - 10**15)
+        self.assertIsInstance(d["net_profit_wei"], int)
+        json.dumps(d)  # must not raise TypeError
 
     def test_confirmed_token_only_gain_is_chain_verified_and_unblocked(self):
         # A token-draining plan reports a zero NATIVE delta; the measured

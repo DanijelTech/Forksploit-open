@@ -447,6 +447,11 @@ def compose_plan(findings: list[dict], composed_caller: str | None = None) -> di
         "steps": steps,
         "repeat_step": repeat_step,
         "composed_from": [f["contract_name"] for f in findings],
+        # The dependency pass's own report (edges applied, or the cycle that
+        # forced the original order). Carried on the plan so a caller can log
+        # it instead of silently discarding the cycle warning.
+        "dependency_notes": dep_notes,
+        "dependency_cycle": any("cycle" in n for n in dep_notes),
         # A composition is only "evidence of real fund movement" if at least
         # one member is Confirmed-tier. A group built entirely from Review-
         # tier heuristics has no observed extraction step, so the pre-flight
@@ -551,6 +556,19 @@ def run_chain_attempts(
                 for f in group
             )
         )
+        # W5's dependency pass reports every reorder and, critically, a cycle
+        # that forced the original order. Surface it here -- a cycle is a real
+        # reason a composed plan may revert, and hiding it was the bug.
+        dep_notes = merged_plan.get("dependency_notes") or []
+        if merged_plan.get("dependency_cycle"):
+            tee.log(
+                "[strategy] dependency CYCLE in composed plan -- steps kept in original "
+                "order: " + "; ".join(n for n in dep_notes if "cycle" in n),
+                alert=True,
+            )
+        for note in dep_notes:
+            if "cycle" not in note:
+                tee.log(f"[strategy] dependency order: {note}")
         try:
             raw_result = execute_plan_fn(w3, acct, nonce_box, attack_wallet, merged_plan, recovery_wallet, tee, chain=chain)
             status, recovery_delta_wei, gas_spent_wei, net_profit_wei = _unpack_result(raw_result)
@@ -594,5 +612,7 @@ def run_chain_attempts(
             # path as an independent one.
             "token_gain_detected": bool(merged_plan.get("token_gain_detected", False)),
             "token_gains": merged_plan.get("token_gains") or {},
+            "dependency_notes": merged_plan.get("dependency_notes") or [],
+            "dependency_cycle": bool(merged_plan.get("dependency_cycle", False)),
         })
     return results

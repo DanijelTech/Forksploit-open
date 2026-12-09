@@ -26,7 +26,7 @@ def main():
     parser.add_argument("--max-rounds", type=int, default=3)
     args = parser.parse_args()
 
-    print(f"=== Round 1: first-shot hypothesis ===", file=sys.stderr)
+    print("=== Round 1: first-shot hypothesis ===", file=sys.stderr)
     hypothesis, reasoning = hypothesis_engine.generate_hypothesis()
     messages = [
         {"role": "system", "content": hypothesis_engine.SYSTEM_PROMPT},

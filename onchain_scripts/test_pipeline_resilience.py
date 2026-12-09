@@ -212,6 +212,11 @@ class W5DependencyOrderingTest(unittest.TestCase):
         sels = [s["fn_selector"] for s in plan["steps"]]
         self.assertLess(sels.index("0x095ea7b3"), sels.index("0x23b872dd"),
                         "compose_plan must put the approve before the transferFrom it authorizes")
+        # The dependency pass's report must reach the caller, not be dropped.
+        # A reorder is exactly the fact a reader needs to understand the plan.
+        self.assertTrue(plan["dependency_notes"], "the applied dependency edge must be reported")
+        self.assertTrue(any("approve" in n for n in plan["dependency_notes"]))
+        self.assertFalse(plan["dependency_cycle"])
 
 
 class FuzzerBudgetTest(unittest.TestCase):

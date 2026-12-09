@@ -72,11 +72,14 @@ net profit**.
 ## 4. Baseline measurement (measured)
 
 - **Build:** `cargo build --release` → 0 errors, 0 project warnings.
-- **Rust tests:** `cargo test --release` → **140 pass, 10 fail**. All 10 are
-  network/state dependent (`onchain_pair_discovery::*` (8),
+- **Rust tests:** `cargo test --release` → **144 passed, 10 failed** (measured
+  2026-12-09). All 10 are network/state dependent
+  (`onchain_pair_discovery::*` (7),
   `uniswap::{test_get_pair, test_fetch_uniswap_path}`, `endpoints::test_get_balance`)
-  and fail **even with egress**; CI skips them with `--skip`.
-- **Python tests:** `pytest onchain_scripts` → **232 pass** (without `anvil`/`solc`).
+  and fail **even with egress**; CI skips them with `--skip` (143 pass,
+  0 fail, 11 filtered out).
+- **Python tests:** `pytest onchain_scripts` → **258 passed, 3 skipped** (without
+  `anvil`/`solc`; measured 2026-12-09).
 - **CI:** `.github/workflows/ci.yml` (GitHub-hosted Linux, free) runs the two
   green gates above.
 

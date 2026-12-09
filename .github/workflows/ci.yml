@@ -11,7 +11,8 @@ name: CI
 #     are network/state-dependent, see the --skip list below)
 #   - forksploit.sh --doctor (environment check; exits 0 even when the
 #     optional anvil/solc are absent)
-#   - python -m pytest onchain_scripts (232 pass with no anvil/solc on PATH)
+#   - python -m pytest onchain_scripts (258 passed, 3 skipped with no anvil/solc
+#     on PATH)
 #
 # Deliberately NOT run as gates (would be red on the current tree and are not
 # this workflow's job to fix): `cargo fmt --check` (the tree is not rustfmt-

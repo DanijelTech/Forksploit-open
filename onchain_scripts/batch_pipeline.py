@@ -51,6 +51,7 @@ from auto_pipeline import (
     PLAN_SKIPPED_UNPROFITABLE,
     Tee,
     _start_fork,
+    build_proof,
     compile_contract,
     deploy,
     determine_negative_result_verdict,
@@ -220,16 +221,20 @@ def run_one_target(
                         f"[{target_arg}] SKIP (pre-flight, no real tx sent): plan '{plan['contract_name']}' "
                         f"({plan['kind']}) -- {skip_reason}."
                     )
+                    skip_status = skip_status_for(skip_reason)
                     result["plans"].append({
                         "contract_name": plan["contract_name"],
                         "kind": plan["kind"],
-                        "status": skip_status_for(skip_reason),
+                        "status": skip_status,
                         "recovery_delta_wei": 0,
                         "gas_spent_wei": 0,
                         "net_profit_wei": 0,
                         "gas_estimate": plan.get("gas_estimate"),
                         "gas_used": plan.get("gas_estimate"),
                         "fits_block_gas_limit": plan.get("fits_block_gas_limit"),
+                        "proof": build_proof(
+                            finding, skip_status, 0, 0, 0
+                        ).to_dict(),
                     })
                     continue
                 status, recovery_delta_wei, gas_spent_wei, net_wei, gas_units = _unpack5(
@@ -258,6 +263,10 @@ def run_one_target(
                     "gas_estimate": plan.get("gas_estimate"),
                     "gas_used": gas_units,
                     "fits_block_gas_limit": plan.get("fits_block_gas_limit"),
+                    "proof": build_proof(
+                        finding, status, recovery_delta_wei, gas_spent_wei, net_wei, gas_units,
+                        token_gain=bool(plan.get("token_gain_detected", False)),
+                    ).to_dict(),
                 })
 
             # Strategy Layer, phase 2 -- see strategy_layer.py's module doc and
@@ -286,6 +295,18 @@ def run_one_target(
                 args.recovery_wallet, tee, chain=args.chain,
             )
             for cr in chain_results:
+                # A composed plan's fuzzer metadata lives on the merged plan
+                # dict; mirror auto_pipeline.main() so a chained finding is
+                # explained by the same structured proof as an independent one.
+                chained_finding = {
+                    "plan": {
+                        "token_gain_detected": cr.get("token_gain_detected", False),
+                        "token_gains": cr.get("token_gains") or {},
+                    },
+                    "owner_impersonation": cr.get("owner_impersonation", False),
+                    "atomic_replayable": cr.get("atomic_replayable", True),
+                    "distinct_callers": cr.get("distinct_callers", 1),
+                }
                 result["plans"].append({
                     "contract_name": cr["merged_contract_name"],
                     "kind": f"flat, chained: {cr['unlock_contract_name']} -> {cr['objective_contract_name']}",
@@ -295,6 +316,12 @@ def run_one_target(
                     "net_profit_wei": cr.get("net_profit_wei", 0),
                     "gas_estimate": cr.get("gas_estimate"),
                     "fits_block_gas_limit": cr.get("fits_block_gas_limit"),
+                    "proof": build_proof(
+                        chained_finding, cr["status"], cr["recovery_delta_wei"],
+                        cr.get("gas_spent_wei", 0), cr.get("net_profit_wei", 0),
+                        cr.get("gas_units", 0),
+                        token_gain=bool(cr.get("token_gain_detected", False)),
+                    ).to_dict(),
                 })
         finally:
             if fork_proc is not None:
@@ -446,7 +473,15 @@ def main() -> int:
                         )
                     total_confirmed_delta_wei += p["recovery_delta_wei"]
                     total_confirmed_gas_wei += p.get("gas_spent_wei", 0)
-                tee.log(f"    {p['contract_name']} ({p['kind']}): {status_label[p['status']]}{delta_note}")
+                # Task spec §6.8 ("No hiding of errors"): name the proof's
+                # blockers inline, exactly as auto_pipeline.main() does, so a
+                # rejected plan is explained rather than silently dropped.
+                blockers = (p.get("proof") or {}).get("blockers") or []
+                blockers_note = ""
+                if blockers:
+                    shown = blockers[:2]
+                    blockers_note = " [blocked: " + "; ".join(shown) + ("; ..." if len(blockers) > len(shown) else "") + "]"
+                tee.log(f"    {p['contract_name']} ({p['kind']}): {status_label[p['status']]}{delta_note}{blockers_note}")
         final_recovery_balance = w3.eth.get_balance(Web3.to_checksum_address(args.recovery_wallet))
         tee.log(
             f"=== Batch complete: {ok_count}/{len(results)} target(s) processed without error. Sum of CONFIRMED "

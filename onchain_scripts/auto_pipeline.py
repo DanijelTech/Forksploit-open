@@ -215,8 +215,6 @@ FORK_SIM_ETC_HARDFORK = "shanghai"
 # giving up and running without the gate.
 FORK_SIM_STARTUP_TIMEOUT_S = 20.0
 
-ERC20_TRANSFER_SELECTOR = "a9059cbb"
-
 
 class Tee:
     """Mirrors every print() to both the terminal and a log file, so a
@@ -1521,7 +1519,7 @@ def build_proof(
         replayed=replayed,
         gas_used=gas_units,
         independent=independent,
-        net_profit_wei=net_profit_wei,
+        net_profit_wei=net_profit,
         chain_verified=chain_verified,
         blockers=blockers,
     )
@@ -2683,7 +2681,7 @@ def execute_plan(
                 f" -- net {format_wei_signed(w3, net)} {native_symbol_for_w3(w3)} after "
                 f"{w3.from_wei(gas_ledger.spent_wei, 'ether')} {native_symbol_for_w3(w3)} gas "
                 f"({gas_ledger.tx_count} tx)"
-                + (f" -- NET LOSS, cost more gas than it recovered" if net < 0 else "")
+                + (" -- NET LOSS, cost more gas than it recovered" if net < 0 else "")
             )
         tee.log(
             f"CONFIRMED: plan '{plan['contract_name']}' executed end to end on real chain state -- recovery "
@@ -2765,6 +2763,11 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--no-preflight",
         action="store_true",
+        # FORK_SIM_ENABLED_DEFAULT is the single source of truth for "gate on
+        # unless the operator explicitly disables it"; `--no-preflight`
+        # flips it. Keeping the flag derived from the constant prevents the
+        # documented default and the actual argparse default from drifting.
+        default=not FORK_SIM_ENABLED_DEFAULT,
         help="Skip the pre-flight profitability gate. On by default: before any plan is sent for "
         "real, the plan's own metadata is checked and the exact step sequence is replayed against a "
         "free, throwaway Anvil fork of the same node state -- a plan that provably reverts, or that "

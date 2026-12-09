@@ -58,10 +58,10 @@ cargo test --release -- \
   --skip uniswap::tests::test_get_pair \
   --skip uniswap::tests::test_fetch_uniswap_path \
   --skip endpoints::tests::test_get_balance
-# -> 139 passed, 0 failed
+# -> 143 passed, 0 failed
 
 # Python tests (offline; no anvil/solc needed)
-cd onchain_scripts && python -m pytest -q          # -> 232 passed
+cd onchain_scripts && python -m pytest -q          # -> 258 passed, 3 skipped
 
 # W1-W3 proof against a throwaway anvil (needs anvil + cast + solc)
 bash onchain_scripts/contracts/proof_w1_w2_w3.sh   # -> 7 passed, 0 failed

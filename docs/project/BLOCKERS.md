@@ -248,7 +248,8 @@ regression tests for A6 and PHASE 2.5 were added):
   proves the negative result is a true negative, not a silent non-execution.
 
 5 new offline unit tests in `invariant.rs`; the total `cargo test --release` is
-now **140 passed, 10 failed** (10 = the existing network/state-dependent tests).
+now **144 passed, 10 failed** (10 = the existing network/state-dependent tests;
+measured 2026-12-09).
 
 ---
 

@@ -50,7 +50,7 @@ from typing import Optional
 import requests
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from chains import CHAIN_IDS, get_rpc_url, make_w3, native_symbol_for_w3  # noqa: E402
+from chains import CHAIN_IDS, make_w3, native_symbol_for_w3  # noqa: E402
 
 # --- official-source tables -------------------------------------------------
 
